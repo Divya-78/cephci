@@ -1,3 +1,5 @@
+from looseversion import LooseVersion
+
 from cli.exceptions import ConfigError, OperationFailedError, ResourceNotFoundError
 from cli.ops.cephadm import set_container_image_config
 from cli.ops.cephadm_ansible import autoload_registry_details, exec_cephadm_bootstrap
@@ -72,8 +74,7 @@ def run(ceph_cluster, **kwargs):
         module_args.update(autoload_registry_details(ibm_build, image=image))
 
     # IBM Storage Ceph 9.1+ bootstrap requires explicit license acceptance.
-    # Add IBM 9.1+ specific IBM license flags
-    if ibm_build and rhbuild == "9.1":
+    if ibm_build and LooseVersion(str(rhbuild)) >= LooseVersion("9.1"):
         module_args.setdefault("automatically_accept_license", True)
         module_args.setdefault("disable_ibm_call_home", True)
 
