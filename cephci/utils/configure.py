@@ -155,13 +155,28 @@ def validate_trusted_list(node, secondary_node):
 
 
 def copy_cert_to_secondary_node(node, secondary_nodes):
-    """Copy the certificate to another nodes in the cluster"""
+    """Copy the registry TLS cert to other cluster nodes.
+
+    Uses each node's existing framework root session instead of host-to-host
+    ``scp``. After passwordless SSH removal, regenerating installer root keys
+    does not reliably enable ``root@installer -> root@peer`` scp on RHEL 10.
+    """
+    cert, _ = node.exec_command(cmd=f"cat {DOMAIN_CERT_PATH}", sudo=True)
+    dest = f"{CA_TRUST_ANCHORS_PATH.rstrip('/')}/domain.crt"
+
     for secondary_node in secondary_nodes:
-        cmd = f"scp {DOMAIN_CERT_PATH} root@{secondary_node.hostname}:{CA_TRUST_ANCHORS_PATH}"
-        out, _ = node.exec_command(cmd=cmd, sudo=True, timeout=800)
-        if out:
+        if secondary_node.hostname == node.hostname:
+            continue
+
+        try:
+            with secondary_node.remote_file(
+                sudo=True, file_name=dest, file_mode="w"
+            ) as remote:
+                remote.write(cert)
+                remote.flush()
+        except Exception as e:
             log.error(
-                f"Failed to copy the certificate to {secondary_node.hostname} node"
+                f"Failed to copy the certificate to {secondary_node.hostname} node: {e}"
             )
             return False
 

@@ -115,14 +115,19 @@ def setup_private_container_registry(
         return False
 
     # Step 9: Keep the discovered source registry and full image reference.
+    # Skopeo runs inside a container, so host `podman login` is not visible —
+    # always pass --src-creds when credentials exist. IBM builds often pull from
+    # preprod.icr.io while ibm_registry_credentials.registry is cp.stg.icr.io.
     volumes = [
         f"{REGISTRY_CERTS}:/certs:Z",
         f"{DOMAIN_CERT_PATH_CERT}:/certs/domain.cert:Z",
     ]
+    expected_repos = set()
     for image in images:
         source = get_registry_image(image, registry)
-        source_registry, repository = source.split("/", 1)
+        repository = source.split("/", 1)[1]
         destination = f"{installer.hostname}:{PORT}/{repository}"
+        expected_repos.add(repository.split(":", 1)[0].split("@", 1)[0])
         args = [
             "skopeo",
             "copy",
@@ -131,12 +136,13 @@ def setup_private_container_registry(
             "--dest-creds",
             f"{private_reg_username}:{private_reg_password}",
         ]
-        if source_registry == registry.rstrip("/") and reg_username and reg_password:
+        if reg_username and reg_password:
             args.extend(["--src-creds", f"{reg_username}:{reg_password}"])
         if "@" in source:
             # Preserve the manifest/index addressed by a digest.
             args.extend(["--all", "--preserve-digests"])
         args.extend([f"docker://{source}", f"docker://{destination}"])
+        # Surface skopeo failures here; Container.run does not raise on non-zero.
         Container(installer).run(
             long_running=False,
             volume=volumes,
@@ -144,11 +150,25 @@ def setup_private_container_registry(
             image=SKOPEO_IMAGE,
             cmds=join(args),
         )
+        if installer.exit_status:
+            raise OperationFailedError(
+                f"Failed to copy image '{source}' into private registry "
+                f"'{destination}' (exit={installer.exit_status})"
+            )
 
-    # Step 10: Confirm images are visible in the private registry
-    if not get_private_registry_image(
+    # Step 10: Confirm expected images are visible in the private registry
+    catalog = get_private_registry_image(
         installer, private_reg_username, private_reg_password
-    ):
+    )
+    repos = (catalog or {}).get("repositories") if isinstance(catalog, dict) else None
+    if not repos:
+        log.error("Private registry catalog is empty after skopeo copy")
+        return False
+    missing = sorted(expected_repos - set(repos))
+    if missing:
+        log.error(
+            "Private registry missing repositories %s (catalog=%s)", missing, repos
+        )
         return False
 
     log.info("Private registry setup successfully for monitoring images")
@@ -197,7 +217,9 @@ def run(ceph_cluster, **kw):
 
     # Get the rhbuild
     rhbuild = config.get("rhbuild")
-    if rhbuild.startswith("9"):
+    if rhbuild.startswith("10"):
+        rhbuild = "umbrella"
+    elif rhbuild.startswith("9"):
         rhbuild = "tentacle"
     elif rhbuild.startswith("8"):
         rhbuild = "squid"

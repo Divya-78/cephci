@@ -153,9 +153,14 @@ def setup_ssh_keys(installer, nodes):
     # Create hosts file on installer node
     installer.exec_command(sudo=True, cmd=f"echo -e '{hosts}' >> {ETC_HOSTS}")
 
-    # Create ssh config on installer node
+    # Create ssh config on installer node.
+    # Ceph.setup_ssh_keys (bootstrap) leaves ~/.ssh/config mode 400; make it
+    # writable before rewrite (same pattern as ceph/ceph.py setup_ssh_keys).
     installer.exec_command(
-        cmd=f"touch {SSH_CONFIG} && echo -e '{config}' > {SSH_CONFIG}"
+        cmd=(
+            f"[ -f {SSH_CONFIG} ] && chmod u+w {SSH_CONFIG} || true; "
+            f"touch {SSH_CONFIG} && echo -e '{config}' > {SSH_CONFIG}"
+        )
     )
 
     # Set permissions to ssh config
