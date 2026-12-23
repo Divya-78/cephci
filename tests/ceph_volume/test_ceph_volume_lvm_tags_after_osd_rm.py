@@ -25,8 +25,10 @@ def run(ceph_cluster, **kw):
     Args:
         **kw: Key/value pairs of configuration information to be used in the test.
     """
-    config = kw.get("config")
+    config = kw.get("config") or {}
 
+    # Cluster admin commands need the installer/_admin host; LVM checks stay on an OSD node
+    installer = ceph_cluster.get_nodes(role="installer")[0]
     osd_node = ceph_cluster.get_nodes(role="osd")[0]
 
     # Get the lvm list before osd remove
@@ -41,7 +43,7 @@ def run(ceph_cluster, **kw):
     osd_lvm = lvm_list.get(osd_id)[0].get("lv_path")
 
     # Change the replication to 2 / default is 3
-    out = CephAdm(osd_node).ceph.osd.pool.ls(format="json")
+    out = CephAdm(installer).ceph.osd.pool.ls(format="json")
     if not out:
         raise RemoveOsdError("Failed to fetch the pools")
 
@@ -49,13 +51,13 @@ def run(ceph_cluster, **kw):
     pool_size = 2  # Update the pool size to 2
     for pool in pools:
         pool_name = pool.get("pool_name")
-        out = CephAdm(osd_node).ceph.osd.pool.set(pool_name, "size", pool_size)
+        out = CephAdm(installer).ceph.osd.pool.set(pool_name, "size", pool_size)
         if out:
             raise RemoveOsdError("Failed to update the pool size")
 
     # Perform osd remove
     conf = {"zap": True} if config.get("operation") else {}
-    osd_rm = CephAdm(osd_node).ceph.orch.osd.rm(osd_id=osd_id, **conf)
+    osd_rm = CephAdm(installer).ceph.orch.osd.rm(osd_id=osd_id, **conf)
     if not osd_rm:
         raise RemoveOsdError("Failed to remove osd")
 
@@ -63,7 +65,7 @@ def run(ceph_cluster, **kw):
     timeout, interval = 300, 6
     for w in WaitUntil(timeout=timeout, interval=interval):
         conf = {"format": "json"}
-        out = CephAdm(osd_node).ceph.orch.osd.rm(status=True, **conf)
+        out = CephAdm(installer).ceph.orch.osd.rm(status=True, **conf)
         if "No OSD remove/replace operations reported" in out:
             break
     if w.expired:
@@ -90,7 +92,7 @@ def run(ceph_cluster, **kw):
             raise RemoveLvmError("LVM not removed after the osd remove")
     else:
         # Get osd tree and check whether the deleted osd is present or not
-        out = CephAdm(osd_node).ceph.osd.tree(format="json")
+        out = CephAdm(installer).ceph.osd.tree(format="json")
         osd_tree = loads(out)
         for osd_ in osd_tree.get("nodes"):
             if osd_.get("id") == osd_id and osd_.get("status") == "up":
